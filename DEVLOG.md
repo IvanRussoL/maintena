@@ -559,3 +559,29 @@ Diario di sviluppo: per ogni passo annoto la data, cosa ho deciso, perché e cos
 - Mancano `TC-G10`, `TC-G11` e i test degli ordini di lavoro.
 
 **Prossimo passo:** test automatici degli ordini di lavoro (casi `TC-O`), insieme a `TC-G10` e `TC-G11`.
+
+## 2026-11-28 – Fase 2: test automatici degli ordini di lavoro
+
+**Decisione:** trasformo in test automatici i casi `TC-O01..O17` e, finalmente, anche `TC-G10` e `TC-G11`, che avevo rimandato dai guasti. Tutto in `tests/test_ordini_lavoro.py`, un test per caso con il codice nel nome.
+**Motivo:** G10 e G11 provano la chiusura di un guasto con ordini collegati, quindi servono un ordine e l'helper che lo crea. Scriverli qui insieme agli altri ordini mi evita di duplicare l'helper.
+**Cosa ho fatto:**
+- Cinque funzioni di appoggio: `crea_reparto`, `crea_macchinario`, `crea_guasto`, `crea_tecnico` (vuole il codice dipendente, obbligatorio) e `crea_ordine_lavoro(client, macchinario_id, **altri)`, che restituisce il dizionario dell'ordine. Con `**altri` passo `tecnico_id` o `guasto_id` solo nei test che li richiedono.
+- Creazione (O01-O08): ordine senza tecnico ("da_assegnare", i campi facoltativi a `None`), con tecnico ("assegnato"), con guasto e data pianificata; macchinario, guasto e tecnico inesistenti (404); guasto di un altro macchinario (409, e poi l'elenco resta vuoto); descrizione mancante e data non valida (422).
+- Elenco e filtro (O09-O11): elenco, filtro per stato, e stato non valido che dà 200 con elenco vuoto.
+- Cambio di stato (O12-O17): "in_corso", "completato" (con `data_completamento` valorizzata), "annullato" (senza data), stato non valido (422 "Stato non valido" dal `CHECK`), ordine inesistente (404 "L'ordine non esiste") e un ordine completato che torna "in_corso".
+- G10 prova con un ciclo `for` sia "risolto" sia "annullato": con un ordine aperto la risposta deve essere la stessa, 409, e il guasto resta "aperto" senza `data_chiusura`. G11 porta prima l'ordine a "completato" e poi chiude il guasto: 200 con `data_chiusura` valorizzata.
+- Esito: 19 passed con `python -m pytest tests/test_ordini_lavoro.py -v`.
+**Errori che ho fatto:**
+- `crea_tecnico` chiamato senza il codice obbligatorio, e `crea_macchinario` usato al posto di `crea_tecnico`.
+- Argomento `reparto_id` dimenticato.
+- Una variabile usata prima di definirla (`NameError`).
+- Una lista indicizzata con una chiave (`stati["stato"]`).
+- Il `detail` copiato da un altro file di test.
+**Alternative scartate:** lasciare G10 e G11 solo manuali (resterebbe scoperta la regola che blocca la chiusura); creare l'ordine a mano dentro ogni test dei guasti (stesso codice ripetuto).
+**Limiti noti:**
+- O11 e O15 fotografano gli stati non validi di oggi (200 con elenco vuoto e 422 dal `CHECK`): andranno riscritti con i `Literal`, in 2c.
+- O17 fotografa l'assenza di controlli sulle transizioni e si ribalterà in 2d.
+- Nella `PATCH`, se un ordine torna da "completato" a "in_corso", `data_completamento` resta valorizzata. O17 non lo controlla: va affrontato in 2d.
+- Quando aggiungerò l'autenticazione a token (2e) dovrò aggiornare gli helper e `conftest.py`.
+
+**Prossimo passo:** chiudere la fase 2a e passare agli strati servizi e repository (2b), con questi test come rete di sicurezza. Il README lo aggiorno alla chiusura della fase 2.

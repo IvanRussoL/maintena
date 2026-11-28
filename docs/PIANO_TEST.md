@@ -614,9 +614,35 @@ Tre funzioni di appoggio, tutte basate sulle rotte vere: `crea_reparto(client, n
 | `test_TC_G13_guasto_inesistente` | `PATCH /guasti/999999` → 404 "Guasto non trovato" |
 | `test_TC_G14_riapertura_guasto_chiuso` | Guasto portato a "risolto" e poi a "in_lavorazione" → 200 e `data_chiusura` **resta valorizzata** (limite noto) |
 
-Note: **TC-G10 e TC-G11 non sono ancora automatici**: servono un ordine di lavoro collegato al guasto e un helper che lo crea, e saranno scritti insieme ai test degli ordini di lavoro (`tests/test_ordini_lavoro.py`). G04 e G14 fotografano limiti noti e andranno riscritti in fase 2c (priorità con `Literal`, quindi 422) e 2d (transizioni di stato).
+Note: **TC-G10 e TC-G11 sono automatici dal 28/11/2026**, in `tests/test_ordini_lavoro.py` (servono un ordine collegato al guasto e l'helper che lo crea; vedi sotto). G04 e G14 fotografano limiti noti e andranno riscritti in fase 2c (priorità con `Literal`, quindi 422) e 2d (transizioni di stato).
 
-Gli ordini di lavoro non hanno ancora test automatici: per loro la verifica è solo manuale, con i casi della sezione 2.
+### `tests/test_ordini_lavoro.py`
+
+Cinque funzioni di appoggio, tutte basate sulle rotte vere: `crea_reparto(client, nome="Pressatura")`, `crea_macchinario(client, matricola, reparto_id, nome="Pressa")` e `crea_tecnico(client, codice, nome="Luca", cognome="Rossi", specializzazione=None)` restituiscono l'`id`; `crea_guasto(client, macchinario_id, priorita="alta")` restituisce l'`id` del guasto; `crea_ordine_lavoro(client, macchinario_id, **altri)` crea un ordine con `POST /ordini-lavoro` e restituisce il corpo della risposta (il dizionario intero); con `**altri` si aggiungono campi facoltativi come `tecnico_id` o `guasto_id`.
+
+| Test | Scenario |
+|---|---|
+| `test_TC_O01_creazione_ordine_senza_tecnico` | `POST /ordini-lavoro` con macchinario e descrizione → 201, `stato` "da_assegnare", `guasto_id`, `tecnico_id`, `data_pianificata`, `data_completamento` ed `esito` `None`, `data_creazione` valorizzata |
+| `test_TC_O02_creazione_ordine_con_tecnico` | `POST` con `tecnico_id` → 201, `stato` "assegnato" |
+| `test_TC_O03_creazione_ordine_con_guasto` | `POST` con `guasto_id` e `data_pianificata` → 201, guasto e macchinario collegati, data valorizzata, `stato` "da_assegnare" |
+| `test_TC_O04_ordine_con_macchinario_inesistente` | `macchinario_id` 999999 → 404 "Macchinario non trovato" |
+| `test_TC_O05_ordine_con_guasto_inesistente` | `guasto_id` 999999 → 404 "Guasto non trovato" |
+| `test_TC_O06_ordine_con_tecnico_inesistente` | `tecnico_id` 999999 → 404 "Tecnico non trovato" |
+| `test_TC_O07_guasto_di_altro_macchinario` | Guasto del macchinario A, ordine sul macchinario B → 409 "Il guasto non corrisponde al macchinario"; `GET /ordini-lavoro` resta `[]` |
+| `test_TC_O08_campi_non_validi_o_mancanti` | Senza `descrizione` → 422 con `loc` `["body", "descrizione"]`; `data_pianificata` "ciao" → 422 con `loc` `["body", "data_pianificata"]` |
+| `test_TC_O09_elenco_ordini_di_lavoro` | Due ordini creati → `GET /ordini-lavoro` 200 con i due `id` nell'elenco |
+| `test_TC_O10_filtro_per_stato` | Un ordine "da_assegnare" e uno "assegnato" → `?stato=assegnato` 200 con un solo ordine, "assegnato" |
+| `test_TC_O11_filtro_per_stato_non_valido` | `?stato=boh` → 200 e `[]` (limite noto) |
+| `test_TC_O12_passaggio_ordine_in_corso` | `PATCH /ordini-lavoro/{id}` con "in_corso" → 200, `data_completamento` `None` |
+| `test_TC_O13_completamento` | "in_corso" e poi "completato" → 200, `data_completamento` valorizzata |
+| `test_TC_O14_annullamento` | "annullato" → 200, `data_completamento` `None` |
+| `test_TC_O15_stato_non_valido` | "volando" → 422 "Stato non valido" (dal `CHECK` del database) |
+| `test_TC_O16_aggiornamento_stato_ordine_inesistente` | `PATCH /ordini-lavoro/999999` → 404 "L'ordine non esiste" |
+| `test_TC_O17_transazione_stato_senza_controllo` | Ordine portato a "completato" e poi a "in_corso" → 200 e stato "in_corso" (limite noto: nessun controllo sulle transizioni) |
+| `test_TC_G10_chiusura_bloccata_da_ordine_aperto` | Guasto con un ordine aperto: `PATCH /guasti/{id}` con "risolto" e con "annullato" (ciclo `for`) → 409 "Il guasto ha ordini di lavoro aperti" in entrambi i casi; il guasto resta "aperto", `data_chiusura` `None` |
+| `test_TC_G11_chiusura_consentita_con_ordini_chiusi` | Ordine portato a "completato", poi `PATCH /guasti/{id}` con "risolto" → 200, `data_chiusura` valorizzata |
+
+Note: O11 e O15 fotografano limiti noti e andranno riscritti in fase 2c (con `Literal` gli stati non validi daranno 422 dalla validazione). O17 fotografa l'assenza di controlli sulle transizioni e andrà riscritto in 2d; in quel passo va affrontato anche il fatto che un ordine che torna da "completato" a un altro stato mantiene `data_completamento` (O17 oggi controlla solo lo stato). In 2e (token) vanno aggiornati gli helper e il `conftest.py`.
 
 ## 4. Note per il tester
 
@@ -670,7 +696,7 @@ Per ogni caso eseguito, registrare:
 
 In caso di **FAIL** indicare sempre: richiesta esatta, risposta ricevuta (codice e corpo), eventuali errori nei log.
 
-Tabella degli esiti. Le prove manuali sono state eseguite durante lo sviluppo di ciascuna rotta; data e ora e riferimenti ai dati non sono stati registrati. Da compilare per intero a ogni sessione successiva. **Nota:** `TC-R01`..`TC-R08`, `TC-M01`..`TC-M12`, `TC-T01`..`TC-T08` e `TC-G01`..`TC-G09`, `TC-G12`..`TC-G14` sono coperti anche dai test automatici di `tests/test_reparti.py`, `tests/test_macchinari.py`, `tests/test_tecnici.py` e `tests/test_guasti.py` (sezione 3; 12 test dei guasti passati il 25/11/2026). `TC-G10` e `TC-G11` restano solo manuali: saranno automatizzati con i test degli ordini di lavoro.
+Tabella degli esiti. Le prove manuali sono state eseguite durante lo sviluppo di ciascuna rotta; data e ora e riferimenti ai dati non sono stati registrati. Da compilare per intero a ogni sessione successiva. **Nota:** `TC-R01`..`TC-R08`, `TC-M01`..`TC-M12`, `TC-T01`..`TC-T08` e `TC-G01`..`TC-G09`, `TC-G12`..`TC-G14` sono coperti anche dai test automatici di `tests/test_reparti.py`, `tests/test_macchinari.py`, `tests/test_tecnici.py` e `tests/test_guasti.py` (sezione 3; 12 test dei guasti passati il 25/11/2026). Dal 28/11/2026 sono coperti anche dai test automatici di `tests/test_ordini_lavoro.py` i casi `TC-O01`..`TC-O17`, `TC-G10` e `TC-G11` (19 test, **19 passed** il 28/11/2026, esito riferito dal terminale di Ivan); le righe della tabella qui sotto restano quelle delle prove manuali.
 
 
 | ID test | Esito | Data e ora | Evidenza | Errori | Riferimento ai dati | Note |
